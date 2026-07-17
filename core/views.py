@@ -1,0 +1,200 @@
+import uuid
+import jwt
+from datetime import datetime, timedelta, timezone
+from django.conf import settings
+from rest_framework.views import APIView
+from rest_framework.response import Response
+from rest_framework import status
+from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework import viewsets
+from rest_framework.decorators import action
+from rest_framework.permissions import IsAdminUser
+from .models import Device, Group, ConfigPolicy
+from .authentication import DeviceTokenAuthentication
+from .serializers import (
+    DevicePairSerializer,
+    PolicySerializer,
+    GroupSerializer,
+    DeviceSerializer,
+    GroupScheduleSerializer
+)
+
+def generate_device_token(device_id):
+    payload = {
+        'device_id': device_id,
+        'exp': datetime.now(timezone.utc) + timedelta(days=365*10) # long lived token
+    }
+    return jwt.encode(payload, settings.SECRET_KEY, algorithm='HS256')
+
+class PairDeviceView(APIView):
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        serializer = DevicePairSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        pairing_code = serializer.validated_data['pairing_code']
+        device_name = serializer.validated_data['device_name']
+
+        try:
+            group = Group.objects.get(pairing_code=pairing_code)
+        except Group.DoesNotExist:
+            return Response({'error': 'Invalid pairing code'}, status=status.HTTP_404_NOT_FOUND)
+
+        device_id = str(uuid.uuid4())
+        device_token = generate_device_token(device_id)
+
+        device = Device.objects.create(
+            id=device_id,
+            group=group,
+            device_name=device_name,
+            device_token=device_token
+        )
+
+        return Response({
+            'device_id': device.id,
+            'device_token': device.device_token,
+            'group_name': group.name,
+            'org_name': group.org.name
+        }, status=status.HTTP_200_OK)
+
+class SyncView(APIView):
+    authentication_classes = [DeviceTokenAuthentication]
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        device = request.user  # Authentication class returns Device as user
+
+        try:
+            client_schedule_ver = int(request.headers.get('X-Schedule-Version', 0))
+            client_policy_ver = int(request.headers.get('X-Policy-Version', 0))
+        except ValueError:
+            return Response({'error': 'Invalid version headers'}, status=status.HTTP_400_BAD_REQUEST)
+
+        group = device.group
+        server_schedule_ver = group.schedule_version
+
+        try:
+            policy = group.config_policy
+            server_policy_ver = policy.policy_version
+        except Group.config_policy.RelatedObjectDoesNotExist:
+            policy = None
+            server_policy_ver = 0
+
+        response_data = {}
+        schedule_updated = False
+        policy_updated = False
+
+        if client_schedule_ver < server_schedule_ver:
+            response_data['schedule'] = {
+                'version': server_schedule_ver,
+                'data': group.schedule_json
+            }
+            device.last_schedule_version = server_schedule_ver
+            schedule_updated = True
+
+        if policy and client_policy_ver < server_policy_ver:
+            response_data['config_policy'] = {
+                'version': server_policy_ver,
+                'overrides': policy.overrides,
+                'locked_keys': policy.locked_keys,
+                'schedule_readonly': policy.schedule_readonly
+            }
+            device.last_policy_version = server_policy_ver
+            policy_updated = True
+
+        if schedule_updated or policy_updated:
+            device.save(update_fields=['last_schedule_version', 'last_policy_version'])
+            return Response(response_data, status=status.HTTP_200_OK)
+
+        return Response(status=status.HTTP_304_NOT_MODIFIED)
+
+class HeartbeatView(APIView):
+    authentication_classes = [DeviceTokenAuthentication]
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        device = request.user
+        device.update_last_seen()
+        return Response({'status': 'ok'})
+
+class UnpairView(APIView):
+    authentication_classes = [DeviceTokenAuthentication]
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        device = request.user
+        device.delete()
+        return Response({'status': 'unpaired'})
+
+class GroupViewSet(viewsets.ModelViewSet):
+    queryset = Group.objects.all()
+    serializer_class = GroupSerializer
+    permission_classes = [IsAdminUser]  # Only accessible to Django admin users (e.g. session auth)
+
+    @action(detail=True, methods=['post'])
+    def refresh_code(self, request, pk=None):
+        group = self.get_object()
+        group.refresh_pairing_code()
+        return Response({'pairing_code': group.pairing_code})
+
+    @action(detail=True, methods=['get'])
+    def devices(self, request, pk=None):
+        group = self.get_object()
+        devices = group.devices.all()
+        serializer = DeviceSerializer(devices, many=True)
+        return Response(serializer.data)
+
+    @action(detail=True, methods=['delete'], url_path='devices/(?P<device_id>[^/.]+)')
+    def remove_device(self, request, pk=None, device_id=None):
+        group = self.get_object()
+        try:
+            device = group.devices.get(id=device_id)
+            device.delete()
+            return Response(status=status.HTTP_204_NO_CONTENT)
+        except Device.DoesNotExist:
+            return Response({'error': 'Device not found'}, status=status.HTTP_404_NOT_FOUND)
+
+    @action(detail=True, methods=['get', 'put'])
+    def schedule(self, request, pk=None):
+        group = self.get_object()
+
+        if request.method == 'GET':
+            serializer = GroupScheduleSerializer(group)
+            return Response(serializer.data)
+
+        elif request.method == 'PUT':
+            serializer = GroupScheduleSerializer(group, data=request.data)
+            if serializer.is_valid():
+                serializer.save(schedule_version=group.schedule_version + 1)
+                return Response(serializer.data)
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+    @action(detail=True, methods=['get', 'put'])
+    def policy(self, request, pk=None):
+        group = self.get_object()
+
+        try:
+            policy = group.config_policy
+        except ConfigPolicy.DoesNotExist:
+            policy = None
+
+        if request.method == 'GET':
+            if policy:
+                serializer = PolicySerializer(policy)
+                return Response(serializer.data)
+            return Response({'error': 'No policy configured for this group'}, status=status.HTTP_404_NOT_FOUND)
+
+        elif request.method == 'PUT':
+            if policy:
+                serializer = PolicySerializer(policy, data=request.data)
+                if serializer.is_valid():
+                    serializer.save(policy_version=policy.policy_version + 1)
+                    return Response(serializer.data)
+            else:
+                serializer = PolicySerializer(data=request.data)
+                if serializer.is_valid():
+                    serializer.save(group=group, policy_version=1)
+                    return Response(serializer.data, status=status.HTTP_201_CREATED)
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)

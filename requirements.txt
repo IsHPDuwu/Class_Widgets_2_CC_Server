@@ -1,0 +1,16 @@
+asgiref==3.12.1
+Django==6.0.7
+django-cors-headers==4.9.0
+djangorestframework==3.17.1
+greenlet==3.3.2
+iniconfig==2.3.0
+packaging==26.2
+playwright==1.58.0
+pluggy==1.6.0
+pyee==13.0.1
+Pygments==2.20.0
+PyJWT==2.13.0
+pytest==9.1.1
+pytest-django==4.12.0
+sqlparse==0.5.5
+typing_extensions==4.15.0
