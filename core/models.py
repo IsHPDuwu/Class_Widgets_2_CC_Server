@@ -4,6 +4,7 @@ import string
 from django.db import models
 from django.utils import timezone
 from django.conf import settings
+from django.contrib.auth.models import User
 
 def generate_pairing_code():
     return ''.join(random.choices(string.ascii_uppercase + string.digits, k=6))
@@ -87,3 +88,55 @@ class Device(models.Model):
 
     def __str__(self):
         return f"{self.device_name} ({self.id})"
+
+class AdminProfile(models.Model):
+    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='admin_profile')
+    org = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name='admins')
+
+    def __str__(self):
+        return f"{self.user.username} - {self.org.name}"
+
+class AuditLog(models.Model):
+    org = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name='audit_logs')
+    user = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True)
+    action = models.CharField(max_length=255)
+    details = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"{self.action} at {self.created_at}"
+
+class ScheduleTemplate(models.Model):
+    id = models.CharField(max_length=50, primary_key=True, default=uuid.uuid4, editable=False)
+    org = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name='templates')
+    name = models.CharField(max_length=255)
+    schedule_json = models.JSONField(default=dict)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return self.name
+
+class Notification(models.Model):
+    id = models.CharField(max_length=50, primary_key=True, default=uuid.uuid4, editable=False)
+    org = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name='notifications')
+    group = models.ForeignKey(Group, on_delete=models.CASCADE, related_name='notifications', null=True, blank=True)
+    title = models.CharField(max_length=255)
+    content = models.TextField()
+    level = models.CharField(max_length=20, default='info', choices=[
+        ('info', 'Info'), ('warning', 'Warning'), ('error', 'Error')
+    ])
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return self.title
+
+class ClientLog(models.Model):
+    id = models.CharField(max_length=50, primary_key=True, default=uuid.uuid4, editable=False)
+    device = models.ForeignKey(Device, on_delete=models.CASCADE, related_name='client_logs')
+    log_level = models.CharField(max_length=20, default='error')
+    message = models.TextField()
+    traceback = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"{self.device.device_name} - {self.log_level}"
