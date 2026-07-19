@@ -159,7 +159,7 @@ Manage device groups.
   [
     {
       "id": "device_uuid",
-      "device_name": "Teacher iPad",
+      "device_name": "Device 1",
       "last_schedule_version": 2,
       "last_policy_version": 1,
       "last_seen": "2023-10-25T12:00:00Z",
@@ -244,7 +244,7 @@ View client reported logs and errors.
     {
       "id": "uuid",
       "device": "device_uuid",
-      "device_name": "Teacher iPad",
+      "device_name": "Device 1",
       "log_level": "error",
       "message": "Failed to sync",
       "traceback": "...",

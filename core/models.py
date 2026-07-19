@@ -7,7 +7,7 @@ from django.conf import settings
 from django.contrib.auth.models import User
 
 def generate_pairing_code():
-    return ''.join(random.choices(string.ascii_uppercase + string.digits, k=6))
+    return ''.join(random.choices(string.ascii_letters + string.digits, k=16))
 
 class Organization(models.Model):
     id = models.CharField(max_length=50, primary_key=True, default=uuid.uuid4, editable=False)
@@ -21,7 +21,7 @@ class Group(models.Model):
     id = models.CharField(max_length=50, primary_key=True, default=uuid.uuid4, editable=False)
     org = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name='groups')
     name = models.CharField(max_length=255)
-    pairing_code = models.CharField(max_length=6, default=generate_pairing_code, unique=True)
+    pairing_code = models.CharField(max_length=255, default=generate_pairing_code, unique=True)
     schedule_json = models.JSONField(default=dict, blank=True)
     schedule_version = models.IntegerField(default=1)
 

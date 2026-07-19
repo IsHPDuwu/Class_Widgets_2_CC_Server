@@ -15,7 +15,7 @@ class GroupSerializer(serializers.ModelSerializer):
     class Meta:
         model = Group
         fields = ['id', 'org', 'name', 'pairing_code', 'schedule_version']
-        read_only_fields = ['id', 'pairing_code', 'schedule_version']
+        read_only_fields = ['id', 'schedule_version']
 
 class GroupScheduleSerializer(serializers.ModelSerializer):
     class Meta:
@@ -57,7 +57,7 @@ class ClientLogCreateSerializer(serializers.ModelSerializer):
         fields = ['log_level', 'message', 'traceback']
 
 class DevicePairSerializer(serializers.Serializer):
-    pairing_code = serializers.CharField(max_length=6)
+    pairing_code = serializers.CharField(max_length=255)
     device_name = serializers.CharField(max_length=255)
 
 class PolicySerializer(serializers.ModelSerializer):
