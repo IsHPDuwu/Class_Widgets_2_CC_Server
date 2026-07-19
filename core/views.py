@@ -103,10 +103,10 @@ class SyncView(APIView):
         device = request.user  # Authentication class returns Device as user
 
         try:
-            client_schedule_ver = int(request.headers.get('X-Schedule-Version', 0))
-            client_policy_ver = int(request.headers.get('X-Policy-Version', 0))
+            client_schedule_ver = int(request.query_params.get('schedule_version', 0))
+            client_policy_ver = int(request.query_params.get('policy_version', 0))
         except ValueError:
-            return Response({'error': 'Invalid version headers'}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({'error': 'Invalid version parameters'}, status=status.HTTP_400_BAD_REQUEST)
 
         group = device.group
         server_schedule_ver = group.schedule_version
